@@ -26,7 +26,7 @@ object History {
 
     fun toJson(state: State): String = MiniJson.stringify(
         linkedMapOf<String, Any?>(
-            "app" to "Sleep-OC 27.2",
+            "app" to "Sleep-OC 27.3",
             "lastReadMillis" to state.lastReadMillis,
             "setting" to state.setting?.toJsonValue(),
             "recordsNewestFirst" to state.recordsNewestFirst.map { it.toJsonValue() }

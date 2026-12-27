@@ -24,7 +24,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Sleep-OC v27.2 — iOS 18-style, always dark.
+ * Sleep-OC v27.3 — iOS 18-style, always dark.
  * Framework Views only (no AndroidX, no dependencies).
  * Tabs: 睡眠 / 記録 / 設定. The morning read result is merged into
  * the sleep tab (no separate screen). All data stays on this phone;
@@ -50,9 +50,14 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReport.install(filesDir)
         nfcAdapter = NfcAdapter.getDefaultAdapter(this)
         ios = Ios18(this)
-        applyAlwaysDarkChrome()
+        // NOTE: do not touch window.insetsController here. Before
+        // setContentView the decor view does not exist yet and
+        // PhoneWindow.getInsetsController() NPEs on mDecor
+        // (v27.2 crash-on-open). screen() applies the chrome after
+        // setContentView.
         state = loadHistory()
         showHome()
         handleIntent(intent)
@@ -61,6 +66,9 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
     /** Always dark regardless of the system setting (bright screens
      *  hurt right after waking). Styles are dark-only too. */
     private fun applyAlwaysDarkChrome() {
+        // Defensive: chrome styling must never crash the app, even
+        // if called before the decor view exists.
+        runCatching {
         window.statusBarColor = IosColors.background
         window.navigationBarColor = IosColors.background
         if (Build.VERSION.SDK_INT >= 30) {
@@ -75,6 +83,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 window.decorView.systemUiVisibility and
                     View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv() and
                     View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+        }
         }
     }
 
@@ -582,7 +591,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             setPadding(0, dp(4), 0, dp(16))
         })
         val list = ios.groupedList()
-        list.addView(ios.listRow("バージョン", "27.2"))
+        list.addView(ios.listRow("バージョン", "27.3"))
         list.addView(ios.hairline())
         list.addView(ios.listRow("保存中の記録", "${state.recordsNewestFirst.size}晩"))
         list.addView(ios.hairline())

@@ -10,8 +10,8 @@ android {
         applicationId = "dev.nemurilink.practical"
         minSdk = 26
         targetSdk = 34
-        versionCode = 272
-        versionName = "27.2"
+        versionCode = 273
+        versionName = "27.3"
     }
 
     buildTypes {
@@ -26,6 +26,7 @@ android {
             isMinifyEnabled = false
         }
     }
+    testOptions { unitTests { isIncludeAndroidResources = true } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -40,4 +41,7 @@ android {
 dependencies {
     // No runtime dependencies: framework Views + NFC only.
     testImplementation("junit:junit:4.13.2")
+    // Launch regression test (v27.2 crash-on-open): Robolectric
+    // reproduces the PhoneWindow mDecor NPE on the host.
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }
