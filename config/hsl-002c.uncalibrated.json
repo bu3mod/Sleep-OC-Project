@@ -1,0 +1,105 @@
+{
+  "schemaVersion": 1,
+  "model": "HSL-002C",
+  "status": "UNCALIBRATED",
+  "wordSizeInBytes": 1,
+  "dataResponseHeaderSize": 6,
+  "dataResponseCheckSize": 2,
+  "pointerArea": {
+    "readAddress": null,
+    "writeAddress": null,
+    "size": null
+  },
+  "settingInfo": {
+    "readAddress": null,
+    "writeAddress": null,
+    "blocks": [
+      {
+        "addressOffset": null,
+        "size": null
+      }
+    ]
+  },
+  "dataTypes": [
+    {
+      "index": 0,
+      "address": null,
+      "numOfData": null,
+      "size": null,
+      "addressStep": null,
+      "pointer": {
+        "byteOffsetInRead": null,
+        "bitLayout": null,
+        "latestPosCorrection": null,
+        "minValue": null,
+        "maxValue": null,
+        "clearValue": null
+      },
+      "numOfUnsend": {
+        "byteOffsetInRead": null,
+        "bitLayout": null,
+        "minValue": null,
+        "clearValue": null
+      },
+      "fields": [
+        {
+          "name": "sleep_datetime",
+          "offset": null,
+          "length": 6,
+          "encoding": "bcd_datetime"
+        },
+        {
+          "name": "wakeup_datetime",
+          "offset": null,
+          "length": 6,
+          "encoding": "bcd_datetime"
+        },
+        {
+          "name": "sleeping_time",
+          "offset": null,
+          "length": 2,
+          "encoding": "minutes",
+          "endian": "le"
+        },
+        {
+          "name": "snooze_count",
+          "offset": null,
+          "length": 1,
+          "encoding": "uint"
+        },
+        {
+          "name": "bed_in_from_sleeping_time",
+          "offset": null,
+          "length": 2,
+          "encoding": "seconds",
+          "endian": "le"
+        },
+        {
+          "name": "bed_out_from_awakening_time",
+          "offset": null,
+          "length": 2,
+          "encoding": "seconds",
+          "endian": "le"
+        },
+        {
+          "name": "alarm_hour",
+          "offset": null,
+          "length": 1,
+          "encoding": "uint"
+        },
+        {
+          "name": "alarm_min",
+          "offset": null,
+          "length": 1,
+          "encoding": "uint"
+        },
+        {
+          "name": "changing_sides",
+          "offset": null,
+          "length": 144,
+          "encoding": "u8_array"
+        }
+      ]
+    }
+  ]
+}
