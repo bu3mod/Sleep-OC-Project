@@ -1,0 +1,52 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ["practical-v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK 34
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - name: Unit tests
+        run: gradle :practical:testDebugUnitTest :app:testDebugUnitTest --stacktrace
+      - name: Require signing secret (overwrite-installable APK)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::KEYSTORE_B64 secret is not registered. CI APK must be signed with the same certificate as local builds so it overwrite-installs. Register KEYSTORE_B64 in Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          mkdir -p ~/.android
+          printf '%s' "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+      - name: Build practical APK
+        run: gradle :practical:assembleRelease --stacktrace
+      - name: Stage artifact
+        run: |
+          mkdir -p dist
+          cp practical/build/outputs/apk/release/practical-release.apk dist/Sleep-OC.apk
+          cd dist && sha256sum Sleep-OC.apk > Sleep-OC.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sleep-OC-APK
+          path: dist/
+      - name: Release on tag
+        if: startsWith(github.ref, 'refs/tags/practical-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
