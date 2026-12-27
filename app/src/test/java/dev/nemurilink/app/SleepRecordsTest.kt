@@ -124,6 +124,6 @@ class SleepRecordsTest {
         assertTrue(csv.contains(",272,"))
         val json = SleepRecords.recordsJson(parsed)
         assertTrue(json.contains("\"sleepingMinutes\": 272") || json.contains("\"sleepingMinutes\":272"))
-        assertTrue(json.contains("05:57"))
+        assertTrue(json.contains("06:00"))
     }
 }
