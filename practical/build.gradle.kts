@@ -73,11 +73,15 @@ tasks.register("verifySigningCertificate") {
             println("verifySigningCertificate: no keystore at $ks, skipping")
             return@doLast
         }
-        val store = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType())
-        ks.inputStream().use { store.load(it, "android".toCharArray()) }
-        val cert = store.getCertificate("androiddebugkey")
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(cert.encoded).joinToString("") { "%02x".format(it) }
+        val proc = ProcessBuilder(
+            "keytool", "-list", "-v", "-keystore", ks.absolutePath,
+            "-storepass", "android", "-alias", "androiddebugkey"
+        ).redirectErrorStream(true).start()
+        val out = proc.inputStream.bufferedReader().readText()
+        proc.waitFor()
+        val digest = Regex("SHA256:\\s*([0-9A-F:]+)").find(out)
+            ?.groupValues?.get(1)?.replace(":", "")?.lowercase()
+            ?: throw GradleException("verifySigningCertificate: keytool failed: $out")
         println("verifySigningCertificate: $digest")
         val expected = "b96db8835c27cbb159ef28bbd9ba77e4d9e76d8ee60bba9422b2d2162afb1bf4"
         if (System.getenv("CI") == "true" && digest != expected) {
@@ -85,4 +89,4 @@ tasks.register("verifySigningCertificate") {
         }
     }
 }
-tasks.named("assembleRelease") { dependsOn("verifySigningCertificate") }
+tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn("verifySigningCertificate") }
