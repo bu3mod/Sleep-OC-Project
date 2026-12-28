@@ -126,4 +126,183 @@ class SleepRecordsTest {
         assertTrue(json.contains("\"sleepingMinutes\": 272") || json.contains("\"sleepingMinutes\":272"))
         assertTrue(json.contains("06:00"))
     }
+
+    // ---- v1.8.0: hourly movement counts + alarm kind (2025-01-15
+    // nap experiment). Synthetic records built from the calibrated
+    // values in CALIBRATION.md; no new personal dump data. ----
+
+    private fun writeDatetime(dump: ByteArray, offset: Int, dt: LocalDateTime) {
+        dump[offset] = (dt.year - 2000).toByte()
+        dump[offset + 1] = dt.monthValue.toByte()
+        dump[offset + 2] = dt.dayOfMonth.toByte()
+        dump[offset + 3] = dt.hour.toByte()
+        dump[offset + 4] = dt.minute.toByte()
+    }
+
+    private fun writeRecord(
+        dump: ByteArray, slot: Int,
+        bedIn: LocalDateTime, sleep: LocalDateTime,
+        bedOut: LocalDateTime, wakeup: LocalDateTime,
+        alarmKind: Int, alarmHour: Int, alarmMinute: Int,
+        snoozeCount: Int, hourly: Map<Int, Int>
+    ) {
+        val base = SleepRecords.RECORD_BASE + slot * SleepRecords.RECORD_STRIDE
+        writeDatetime(dump, base + 2, bedIn)
+        writeDatetime(dump, base + 7, sleep)
+        writeDatetime(dump, base + 12, bedOut)
+        writeDatetime(dump, base + 17, wakeup)
+        dump[base + 22] = alarmKind.toByte()
+        dump[base + 23] = alarmHour.toByte()
+        dump[base + 24] = alarmMinute.toByte()
+        dump[base + 25] = 1 // alarm flag candidate: 1 in every record
+        dump[base + 26] = 60
+        dump[base + 27] = 5
+        dump[base + 28] = snoozeCount.toByte()
+        dump[base + 29] = 30
+        dump[base + 30] = 0
+        for ((hour, count) in hourly) {
+            dump[base + 31 + 3 + hour] = count.toByte()
+        }
+    }
+
+    private fun napAndNightDump(): ByteArray {
+        val dump = ByteArray(1280) { 0xFF.toByte() }
+        // Setting block: normal alarm 12:05 (kind byte at 0xD2 = 1),
+        // flag candidate at +11 = 1.
+        val b = SleepRecords.SETTING_OFFSET
+        dump[b + 2] = 1
+        dump[b + 3] = 12
+        dump[b + 4] = 5
+        writeDatetime(dump, b + 5, LocalDateTime.of(2025, 1, 15, 11, 18))
+        dump[b + 10] = 0
+        dump[b + 11] = 1
+        dump[b + 12] = 60
+        dump[b + 13] = 5
+        dump[b + 14] = 30
+        // Synthetic night record, sukkiri alarm.
+        writeRecord(
+            dump, slot = 9,
+            bedIn = LocalDateTime.of(2025, 1, 15, 0, 37),
+            sleep = LocalDateTime.of(2025, 1, 15, 0, 47),
+            bedOut = LocalDateTime.of(2025, 1, 15, 5, 40),
+            wakeup = LocalDateTime.of(2025, 1, 15, 5, 30),
+            alarmKind = 0, alarmHour = 5, alarmMinute = 57,
+            snoozeCount = 2,
+            hourly = mapOf(0 to 0, 1 to 34, 2 to 20, 3 to 38, 4 to 30, 5 to 4)
+        )
+        // Synthetic nap record, normal alarm.
+        writeRecord(
+            dump, slot = 10,
+            bedIn = LocalDateTime.of(2025, 1, 15, 11, 18),
+            sleep = LocalDateTime.of(2025, 1, 15, 11, 23),
+            bedOut = LocalDateTime.of(2025, 1, 15, 12, 9),
+            wakeup = LocalDateTime.of(2025, 1, 15, 12, 5),
+            alarmKind = 1, alarmHour = 12, alarmMinute = 5,
+            snoozeCount = 0,
+            hourly = mapOf(11 to 32, 12 to 0)
+        )
+        return dump
+    }
+
+    @Test
+    fun napHourlyMovementAndNormalAlarmKind() {
+        val parsed = SleepRecords.parse(
+            napAndNightDump(), BooleanArray(1280) { true }, 0
+        )
+        val nap = parsed.recordsNewestFirst.first()
+        assertEquals(LocalDateTime.of(2025, 1, 15, 11, 18), nap.bedIn)
+        assertEquals(mapOf(11 to 32, 12 to 0), nap.hourlyMovement())
+        assertEquals(listOf(11, 12), nap.hourlyMovement().keys.toList())
+        assertEquals(1, nap.alarmKind)
+        assertEquals("通常", nap.alarmKindLabel())
+        assertEquals(1, nap.alarmFlagCandidate)
+        assertEquals(46L, nap.sleepingMinutes)
+        // Setting block kind comes from byte 2 (0xD2), not +11.
+        val st = parsed.setting!!
+        assertEquals("12:05", st.alarmLabel())
+        assertEquals(1, st.alarmKind)
+        assertEquals("通常", st.alarmKindLabel())
+        assertEquals(1, st.alarmFlagCandidate)
+    }
+
+    @Test
+    fun nightHourlyMovementAndSukkiriAlarmKind() {
+        val parsed = SleepRecords.parse(
+            napAndNightDump(), BooleanArray(1280) { true }, 0
+        )
+        val night = parsed.recordsNewestFirst[1]
+        assertEquals(
+            mapOf(0 to 0, 1 to 34, 2 to 20, 3 to 38, 4 to 30, 5 to 4),
+            night.hourlyMovement()
+        )
+        assertEquals(0, night.alarmKind)
+        assertEquals("スッキリ", night.alarmKindLabel())
+        assertEquals(1, night.alarmFlagCandidate)
+        assertEquals(293L, night.sleepingMinutes)
+    }
+
+    @Test
+    fun hourlyMovementWrapsPastMidnightInChronologicalOrder() {
+        val dump = ByteArray(1280) { 0xFF.toByte() }
+        writeRecord(
+            dump, slot = 0,
+            bedIn = LocalDateTime.of(2025, 1, 15, 23, 7),
+            sleep = LocalDateTime.of(2025, 1, 15, 23, 12),
+            bedOut = LocalDateTime.of(2025, 1, 16, 4, 30),
+            wakeup = LocalDateTime.of(2025, 1, 16, 4, 20),
+            alarmKind = 0, alarmHour = 4, alarmMinute = 50,
+            snoozeCount = 0,
+            hourly = mapOf(23 to 4, 0 to 56, 1 to 5)
+        )
+        val r = SleepRecords.parse(dump, BooleanArray(1280) { true }, 0)
+            .recordsNewestFirst.single()
+        assertEquals(listOf(23, 0, 1), r.hourlyMovement().keys.toList())
+        assertEquals(mapOf(23 to 4, 0 to 56, 1 to 5), r.hourlyMovement())
+    }
+
+    @Test
+    fun realDumpHourlyMovementAndAlarmKind() {
+        val parsed = SleepRecords.parse(realDump(), BooleanArray(2048) { true }, 0)
+        val newest = parsed.recordsNewestFirst.first()
+        assertEquals(
+            mapOf(0 to 0, 1 to 0, 2 to 48, 3 to 0, 4 to 0),
+            newest.hourlyMovement()
+        )
+        // All 2014 records: kind byte +22 = 0 (sukkiri), flag +25 = 1.
+        for (r in parsed.recordsNewestFirst) {
+            assertEquals(0, r.alarmKind)
+            assertEquals("スッキリ", r.alarmKindLabel())
+            assertEquals(1, r.alarmFlagCandidate)
+        }
+        val st = parsed.setting!!
+        assertEquals(0, st.alarmKind)
+        assertEquals("スッキリ", st.alarmKindLabel())
+        assertEquals(1, st.alarmFlagCandidate)
+    }
+
+    @Test
+    fun exportsContainHourlyCountsAndAlarmKindLabel() {
+        val parsed = SleepRecords.parse(
+            napAndNightDump(), BooleanArray(1280) { true }, 0
+        )
+        val csv = SleepRecords.recordsCsv(parsed)
+        assertTrue(csv.contains("hourly_movement_counts"))
+        assertTrue(csv.contains("11:32;12:0"))
+        assertTrue(csv.contains("0:0;1:34;2:20;3:38;4:30;5:4"))
+        assertTrue(csv.contains("通常"))
+        assertTrue(csv.contains("スッキリ"))
+        val json = SleepRecords.recordsJson(parsed)
+        assertTrue(json.contains("\"hourlyMovementCounts\""))
+        assertTrue(json.contains("\"11\": 32") || json.contains("\"11\":32"))
+        assertTrue(json.contains("\"alarmKindLabel\": \"通常\"") ||
+            json.contains("\"alarmKindLabel\":\"通常\""))
+        assertTrue(json.contains("\"movementHex\""))
+    }
+
+    @Test
+    fun alarmKindLabelUnknownForOtherValues() {
+        assertEquals("不明", SleepRecords.alarmKindLabel(null))
+        assertEquals("不明", SleepRecords.alarmKindLabel(2))
+        assertEquals("不明", SleepRecords.alarmKindLabel(0xFF))
+    }
 }

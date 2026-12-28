@@ -510,32 +510,77 @@ class WavyProgressView(
     }
 }
 
-/** Provisional movement bits as a rounded segmented strip. */
-class MovementStripView(
+/**
+ * Per-clock-hour movement counts as a bar chart (v1.8.0).
+ * [counts] is hour (0-23) -> count in chronological order
+ * (SleepRecord.hourlyMovement); the count unit is unconfirmed,
+ * so callers must label it as such. Hour labels sit under the
+ * bars; count values sit above them unless [compact].
+ */
+class HourlyMovementChartView(
     context: Context,
     private val m3: M3,
-    private val bits: List<Boolean>
+    private val counts: Map<Int, Int>,
+    private val compact: Boolean = false
 ) : View(context) {
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), m3.dp(18))
+        setMeasuredDimension(
+            MeasureSpec.getSize(widthMeasureSpec),
+            m3.dp(if (compact) 64 else 112)
+        )
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (bits.isEmpty()) return
         val t = m3.theme
-        val gap = m3.dpf(2f)
-        val segW = (width - gap * (bits.size - 1)) / bits.size
-        bits.forEachIndexed { i, on ->
-            paint.color = if (on) t.tertiary else t.surfaceContainerHigh
-            val x = i * (segW + gap)
-            canvas.drawRoundRect(
-                RectF(x, m3.dpf(2f), x + segW, height - m3.dpf(2f)),
-                segW / 2f, segW / 2f, paint
+        labelPaint.textSize = m3.dpf(if (compact) 10f else 11f)
+        if (counts.isEmpty()) {
+            labelPaint.color = t.onSurfaceVariant
+            canvas.drawText(
+                "時間別カウントなし", width / 2f, height / 2f, labelPaint
             )
+            return
+        }
+        val entries = counts.entries.toList()
+        val max = maxOf(1, entries.maxOf { it.value })
+        val labelH = m3.dpf(16f)
+        val valueH = if (compact) 0f else m3.dpf(16f)
+        val chartH = height - labelH - valueH - m3.dpf(4f)
+        val baseline = valueH + chartH
+        val gap = m3.dpf(4f)
+        val barW = ((width - gap * (entries.size - 1)) / entries.size)
+            .coerceAtMost(m3.dpf(36f))
+        val totalW = barW * entries.size + gap * (entries.size - 1)
+        var x = (width - totalW) / 2f
+        // baseline
+        barPaint.color = t.outlineVariant
+        canvas.drawRect(x, baseline, x + totalW, baseline + m3.dpf(1f), barPaint)
+        for ((hour, count) in entries) {
+            val h = if (count == 0) m3.dpf(2f)
+                    else (chartH * count / max).coerceAtLeast(m3.dpf(3f))
+            barPaint.color = t.tertiary
+            canvas.drawRoundRect(
+                RectF(x, baseline - h, x + barW, baseline),
+                m3.dpf(4f), m3.dpf(4f), barPaint
+            )
+            if (!compact) {
+                labelPaint.color = t.onSurface
+                canvas.drawText(
+                    count.toString(), x + barW / 2f,
+                    baseline - h - m3.dpf(4f), labelPaint
+                )
+            }
+            labelPaint.color = t.onSurfaceVariant
+            canvas.drawText(
+                "${hour}時", x + barW / 2f, height - m3.dpf(3f), labelPaint
+            )
+            x += barW + gap
         }
     }
 }

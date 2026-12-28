@@ -7,14 +7,13 @@ import java.time.temporal.ChronoUnit
 /**
  * Calibrated HSL-002C sleep-record parser (v1.5.0).
  *
- * Calibrated from the first full real dump
- * (sessions/session-20261227-185852, 2048 bytes, 2026-12-27 18:58 JST)
- * against known answers: latest displayed sleep 4h32m, device clock
- * 2026-12-27 18:40, alarm AM 05:57 set after battery insertion.
+ * Calibrated from a full real dump against known answers
+ * (displayed sleep duration, device clock, alarm time).
  * See CALIBRATION.md for the memory map and confidence levels.
  *
  * Memory map (dump base 0):
- *  - 0x00D0 setting block: [2B unknown][00][alarm HH MM binary]
+ *  - 0x00D0 setting block: [2B unknown][alarm kind: 0=sukkiri,
+ *    1=normal][alarm HH MM binary]
  *    [datetime binary = clock-set/last-setting candidate][00][01]
  *    [0x3C=60][05][0x1E=30][FF]. Alarm 05:57 appears as 05 39
  *    (binary), which also settles record alarm bytes 04 32 = 04:50.
@@ -32,17 +31,23 @@ import java.time.temporal.ChronoUnit
  *   +12..16 bed-out datetime (measurement end)
  *   +17..21 wakeup datetime (first awakening; all-FF if the
  *           measurement ended before the alarm, e.g. 2014-04-25)
- *   +22     00 (unknown)
+ *   +22     alarm kind (0 = sukkiri, 1 = normal; calibrated
+ *           2026-12-28 nap experiment, see CALIBRATION.md)
  *   +23..24 alarm HH MM (binary; 04 32 = 04:50 in all old records)
- *   +25     alarm kind (01 = sukkiri candidate)
+ *   +25     alarm flag candidate (1 in every record seen; NOT the
+ *           alarm kind - enable/sound class unknown)
  *   +26     60 (alarm sound seconds candidate)
  *   +27     5 (snooze interval minutes candidate)
  *   +28     snooze count (wake->bed-out ~= count * interval + 0..3)
  *   +29     30 (sukkiri window minutes candidate)
  *   +30     00 (unknown)
- *   +31..63 movement area candidate (mostly FF; non-FF cluster at
- *           +34..38, occasionally +56/57). Bit semantics are
- *           PROVISIONAL: exposed as raw bits, never as fact.
+ *   +31..63 movement area: hourly counts by clock hour. Offset
+ *           +34 = hour 0, +35 = hour 1, ..., +57 = hour 23
+ *           (movementHex index 3..26); FF = that hour not spanned.
+ *           Calibrated 2026-12-28 (nap + night). The count UNIT is
+ *           unconfirmed: a still nap still accumulated 32 in a
+ *           partial hour, so never present these as toss-and-turn
+ *           counts. Offsets +31..33 and +58..63 stay FF.
  *
  * Sleeping time as displayed on the device = bed-out - sleep:
  * the newest record (2014-06-11, sleep 00:23, bed-out 04:55) gives
@@ -63,11 +68,14 @@ object SleepRecords {
         val alarmHour: Int?, val alarmMinute: Int?,
         val settingDatetime: LocalDateTime?,
         val statusDatetime: LocalDateTime?,
-        val alarmKind: Int?, val alarmSoundSec: Int?,
+        val alarmKind: Int?, val alarmFlagCandidate: Int?,
+        val alarmSoundSec: Int?,
         val snoozeIntervalMin: Int?, val sukkiriWindowMin: Int?
     ) {
         fun alarmLabel(): String =
             if (alarmHour != null && alarmMinute != null) "%02d:%02d".format(alarmHour, alarmMinute) else "-"
+
+        fun alarmKindLabel(): String = alarmKindLabel(alarmKind)
     }
 
     data class SleepRecord(
@@ -79,7 +87,8 @@ object SleepRecords {
         val bedOut: LocalDateTime?,
         val wakeup: LocalDateTime?,
         val alarmHour: Int?, val alarmMinute: Int?,
-        val alarmKind: Int?, val alarmSoundSec: Int?,
+        val alarmKind: Int?, val alarmFlagCandidate: Int?,
+        val alarmSoundSec: Int?,
         val snoozeIntervalMin: Int?, val snoozeCount: Int?,
         val sukkiriWindowMin: Int?,
         val movementHex: String
@@ -93,20 +102,30 @@ object SleepRecords {
         fun alarmLabel(): String =
             if (alarmHour != null && alarmMinute != null) "%02d:%02d".format(alarmHour, alarmMinute) else "-"
 
+        fun alarmKindLabel(): String = alarmKindLabel(alarmKind)
+
         /**
-         * Provisional movement bits from slot +34..38 (the non-FF
-         * cluster). 1 = bit set in a non-FF byte. Time-axis mapping
-         * (10-min bins candidate) is NOT confirmed.
+         * Per-clock-hour movement counts (unit unconfirmed - see
+         * class doc). movementHex starts at slot+31; index 3 = hour
+         * 0, index 4 = hour 1, ..., index 26 = hour 23. FF bytes
+         * (hour not spanned) are excluded. Returned in chronological
+         * order starting from the bed-in hour, wrapping past
+         * midnight (e.g. 23, 0, 1, ...).
          */
-        fun movementBitsProvisional(): List<Boolean> {
+        fun hourlyMovement(): Map<Int, Int> {
             val bytes = runCatching { Hex.decode(movementHex) }.getOrDefault(ByteArray(0))
-            // movementHex starts at slot+31; cluster is +34..38 => index 3..7
-            val cluster = bytes.copyOfRange(3.coerceAtMost(bytes.size), 8.coerceAtMost(bytes.size))
-            return cluster.flatMap { b ->
-                val v = b.toInt() and 0xFF
-                if (v == 0xFF) List(8) { false }
-                else (7 downTo 0).map { bit -> ((v shr bit) and 1) == 1 }
+            val present = (0..23).mapNotNull { hour ->
+                val idx = 3 + hour
+                if (idx >= bytes.size) null
+                else {
+                    val v = bytes[idx].toInt() and 0xFF
+                    if (v == 0xFF) null else hour to v
+                }
             }
+            val start = bedIn.hour
+            return present
+                .sortedBy { (hour, _) -> (hour - start + 24) % 24 }
+                .toMap(LinkedHashMap())
         }
 
         fun toJsonValue(): Map<String, Any?> = linkedMapOf(
@@ -122,12 +141,15 @@ object SleepRecords {
             "wakeToBedOutMinutes" to wakeToBedOutMinutes,
             "alarm" to alarmLabel(),
             "alarmKind" to alarmKind,
+            "alarmKindLabel" to alarmKindLabel(),
+            "alarmFlagCandidate" to alarmFlagCandidate,
             "alarmSoundSec" to alarmSoundSec,
             "snoozeIntervalMin" to snoozeIntervalMin,
             "snoozeCount" to snoozeCount,
             "sukkiriWindowMin" to sukkiriWindowMin,
             "prefixHex" to prefixHex,
-            "movementHexProvisional" to movementHex
+            "hourlyMovementCounts" to hourlyMovement().mapKeys { it.key.toString() },
+            "movementHex" to movementHex
         )
     }
 
@@ -169,7 +191,8 @@ object SleepRecords {
                 alarmHour = alarmH, alarmMinute = alarmM,
                 settingDatetime = binDatetime(dump, valid, b + 5),
                 statusDatetime = binDatetime(dump, valid, off(STATUS_OFFSET) + 2),
-                alarmKind = u8(dump, valid, b + 11),
+                alarmKind = u8(dump, valid, b + 2),
+                alarmFlagCandidate = u8(dump, valid, b + 11),
                 alarmSoundSec = u8(dump, valid, b + 12),
                 snoozeIntervalMin = u8(dump, valid, b + 13),
                 sukkiriWindowMin = u8(dump, valid, b + 14)
@@ -192,7 +215,8 @@ object SleepRecords {
                 wakeup = binDatetime(dump, valid, base + 17),
                 alarmHour = u8(dump, valid, base + 23),
                 alarmMinute = u8(dump, valid, base + 24),
-                alarmKind = u8(dump, valid, base + 25),
+                alarmKind = u8(dump, valid, base + 22),
+                alarmFlagCandidate = u8(dump, valid, base + 25),
                 alarmSoundSec = u8(dump, valid, base + 26),
                 snoozeIntervalMin = u8(dump, valid, base + 27),
                 snoozeCount = u8(dump, valid, base + 28),
@@ -202,6 +226,13 @@ object SleepRecords {
         }
         if (records.isEmpty()) warnings += "校正済みレイアウトで睡眠記録が見つかりませんでした"
         return Parsed(setting, records.sortedByDescending { it.bedIn }, warnings)
+    }
+
+    /** Alarm kind: 0 = sukkiri, 1 = normal (2026-12-28 nap). */
+    fun alarmKindLabel(kind: Int?): String = when (kind) {
+        0 -> "スッキリ"
+        1 -> "通常"
+        else -> "不明"
     }
 
     fun formatMinutes(min: Long?): String =
@@ -214,7 +245,9 @@ object SleepRecords {
         sb.append(
             "slot,bed_in,sleep,bed_out,wakeup,sleeping_minutes,bed_in_to_sleep_minutes," +
                 "sleep_to_wake_minutes,wake_to_bed_out_minutes,alarm,alarm_kind," +
-                "snooze_count,snooze_interval_min,sukkiri_window_min,movement_hex_provisional\n"
+                "alarm_kind_label,alarm_flag_candidate," +
+                "snooze_count,snooze_interval_min,sukkiri_window_min," +
+                "hourly_movement_counts,movement_hex\n"
         )
         for (r in parsed.recordsNewestFirst) {
             sb.append(
@@ -226,9 +259,11 @@ object SleepRecords {
                     r.sleepToWakeMinutes?.toString() ?: "",
                     r.wakeToBedOutMinutes?.toString() ?: "",
                     r.alarmLabel(), r.alarmKind?.toString() ?: "",
+                    r.alarmKindLabel(), r.alarmFlagCandidate?.toString() ?: "",
                     r.snoozeCount?.toString() ?: "",
                     r.snoozeIntervalMin?.toString() ?: "",
                     r.sukkiriWindowMin?.toString() ?: "",
+                    r.hourlyMovement().entries.joinToString(";") { "${it.key}:${it.value}" },
                     r.movementHex
                 ).joinToString(",")
             ).append("\n")
@@ -238,13 +273,15 @@ object SleepRecords {
 
     fun recordsJson(parsed: Parsed): String = MiniJson.stringify(
         linkedMapOf<String, Any?>(
-            "parser" to "NemuriLink calibrated HSL-002C (v1.5.0)",
+            "parser" to "NemuriLink calibrated HSL-002C (v1.8.0)",
             "setting" to parsed.setting?.let { s ->
                 linkedMapOf<String, Any?>(
                     "alarm" to s.alarmLabel(),
                     "settingDatetimeCandidate" to s.settingDatetime?.format(FMT),
                     "statusDatetimeCandidate" to s.statusDatetime?.format(FMT),
                     "alarmKind" to s.alarmKind,
+                    "alarmKindLabel" to s.alarmKindLabel(),
+                    "alarmFlagCandidate" to s.alarmFlagCandidate,
                     "alarmSoundSec" to s.alarmSoundSec,
                     "snoozeIntervalMin" to s.snoozeIntervalMin,
                     "sukkiriWindowMin" to s.sukkiriWindowMin

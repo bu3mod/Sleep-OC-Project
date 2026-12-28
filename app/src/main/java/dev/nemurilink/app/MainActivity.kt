@@ -345,11 +345,12 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             14f, color = t.onSurface
         ).apply { setPadding(dp(4), dp(8), dp(4), dp(2)) })
         card.addView(m3.body(
-            "アラーム ${r.alarmLabel()} ・ スヌーズ ${r.snoozeCount ?: "-"}回" +
+            "アラーム ${r.alarmLabel()}（${r.alarmKindLabel()}）" +
+                " ・ スヌーズ ${r.snoozeCount ?: "-"}回" +
                 " ・ 入眠まで ${SleepRecords.formatMinutes(r.bedInToSleepMinutes)}",
             13f
         ).apply { setPadding(dp(4), dp(2), dp(4), dp(6)) })
-        card.addView(MovementStripView(this, m3, r.movementBitsProvisional()))
+        card.addView(HourlyMovementChartView(this, m3, r.hourlyMovement(), compact = true))
         if (onClick != null) {
             card.isClickable = true
             card.isFocusable = true
@@ -454,7 +455,8 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             times.addView(timeCell("離床", UiLogic.timeLabel(r.bedOut)))
             hero.addView(times)
             hero.addView(m3.body(
-                "アラーム ${r.alarmLabel()} ・ スヌーズ ${r.snoozeCount ?: "-"}回" +
+                "アラーム ${r.alarmLabel()}（${r.alarmKindLabel()}）" +
+                " ・ スヌーズ ${r.snoozeCount ?: "-"}回" +
                     (parsed.setting?.let { " ・ 本体アラーム ${it.alarmLabel()}" } ?: ""),
                 13f, color = t.onPrimaryContainer
             ).apply { setPadding(dp(2), dp(10), dp(2), 0) })
@@ -694,7 +696,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         root.addView(button("ログを共有") { shareText("NemuriLink log", liveLog.toString()) })
         root.addView(m3.sectionTitle("バージョン"))
         root.addView(m3.body(
-            "ねむりリンク v1.7.0（Material 3 Expressive）\n" +
+            "ねむりリンク v1.8.0（Material 3 Expressive）\n" +
                 "権限: NFC / VIBRATE / CAMERA のみ（INTERNETなし）",
             13f
         ).apply { setPadding(dp(8), 0, dp(8), 0) })
@@ -820,12 +822,13 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
             radii = floatArrayOf(20f, 36f, 20f, 36f),
             paddingDp = 20
         )
-        movement.addView(m3.text("体動候補（暫定）", 16f, bold = true,
+        movement.addView(m3.text("時間ごとの体動カウント", 16f, bold = true,
             color = t.onTertiaryContainer))
         movement.addView(m3.spacer(10))
-        movement.addView(MovementStripView(this, m3, r.movementBitsProvisional()))
+        movement.addView(HourlyMovementChartView(this, m3, r.hourlyMovement()))
         movement.addView(m3.body(
-            "時間軸は未確定です。明朝の実測とウェアラブル記録で校正します。",
+            "時刻（時）ごとのカウントです（2026-12-28 昼寝実験で確定）。" +
+                "カウントの単位は未確定のため、寝返り回数ではありません。",
             12f, color = t.onTertiaryContainer
         ).apply { setPadding(dp(2), dp(10), dp(2), 0) })
         root.addView(movement)
@@ -834,7 +837,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
         setting.addView(m3.text("この夜の設定", 16f, bold = true,
             color = t.onSecondaryContainer))
         setting.addView(m3.body(
-            "アラーム ${r.alarmLabel()}（種類候補 ${r.alarmKind ?: "-"}）" +
+            "アラーム ${r.alarmLabel()}（${r.alarmKindLabel()}）" +
                 "\n鳴動候補 ${r.alarmSoundSec ?: "-"}秒" +
                 " ・ スヌーズ間隔候補 ${r.snoozeIntervalMin ?: "-"}分" +
                 " ・ スッキリ幅候補 ${r.sukkiriWindowMin ?: "-"}分",
@@ -873,7 +876,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                 "本体設定: アラーム ${st.alarmLabel()}" +
                     " / 設定日時候補 ${SleepRecords.formatDateTime(st.settingDatetime)}" +
                     " / 状態日時候補 ${SleepRecords.formatDateTime(st.statusDatetime)}" +
-                    "\n種類候補 ${st.alarmKind ?: "-"} / 鳴動候補 ${st.alarmSoundSec ?: "-"}秒" +
+                    "\nアラーム種類 ${st.alarmKindLabel()} / 鳴動候補 ${st.alarmSoundSec ?: "-"}秒" +
                     " / スヌーズ間隔候補 ${st.snoozeIntervalMin ?: "-"}分" +
                     " / スッキリ幅候補 ${st.sukkiriWindowMin ?: "-"}分",
                 13f
@@ -896,7 +899,7 @@ class MainActivity : Activity(), NfcAdapter.ReaderCallback {
                     " / 起床まで ${SleepRecords.formatMinutes(r.sleepToWakeMinutes)}" +
                     " / 起床後 ${SleepRecords.formatMinutes(r.wakeToBedOutMinutes)}）" +
                     "\nスッキリ幅候補 ${r.sukkiriWindowMin ?: "-"}分" +
-                    " ・ 体動候補は上の帯（暫定・時間軸未確定）",
+                    " ・ 上のグラフは時間ごとの体動カウント（単位未確定）",
                 12f
             ).apply { setPadding(dp(4), dp(8), dp(4), 0) })
             root.addView(card)

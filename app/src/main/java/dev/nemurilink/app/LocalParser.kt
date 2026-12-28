@@ -116,16 +116,16 @@ object LocalParser {
         {"name": "sleep_datetime", "offset": 7, "length": 5, "encoding": "bin_datetime"},
         {"name": "bed_out_datetime", "offset": 12, "length": 5, "encoding": "bin_datetime"},
         {"name": "wakeup_datetime", "offset": 17, "length": 5, "encoding": "bin_datetime"},
-        {"name": "unknown_22", "offset": 22, "length": 1, "encoding": "uint"},
+        {"name": "alarm_kind", "offset": 22, "length": 1, "encoding": "uint"},
         {"name": "alarm_hour", "offset": 23, "length": 1, "encoding": "uint"},
         {"name": "alarm_min", "offset": 24, "length": 1, "encoding": "uint"},
-        {"name": "alarm_kind_candidate", "offset": 25, "length": 1, "encoding": "uint"},
+        {"name": "alarm_flag_candidate", "offset": 25, "length": 1, "encoding": "uint"},
         {"name": "alarm_sound_sec_candidate", "offset": 26, "length": 1, "encoding": "uint"},
         {"name": "snooze_interval_min_candidate", "offset": 27, "length": 1, "encoding": "uint"},
         {"name": "snooze_count", "offset": 28, "length": 1, "encoding": "uint"},
         {"name": "sukkiri_window_min_candidate", "offset": 29, "length": 1, "encoding": "uint"},
         {"name": "unknown_30", "offset": 30, "length": 1, "encoding": "uint"},
-        {"name": "movement_provisional", "offset": 31, "length": 33, "encoding": "raw_hex"}
+        {"name": "movement_raw_hex", "offset": 31, "length": 33, "encoding": "raw_hex"}
       ]
     }
   ]
